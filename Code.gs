@@ -21,6 +21,9 @@ function doGet(e) {
   if (action === 'clients') {
     return jsonResponse({ clients: getClients() });
   }
+  if (action === 'design') {
+    return jsonResponse(getDesign(e.parameter.force === '1'));
+  }
   return jsonResponse({ error: 'Unknown action' });
 }
 
@@ -92,4 +95,144 @@ function stopEntry(client, startTimeIso, endTimeIso) {
 
 function jsonResponse(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Daily/on-demand design picker.
+ * Pulls a real site's palette + type from styles.refero.design's public API
+ * and deterministically maps it onto our design tokens — no AI calls, so it
+ * can never break the layout, only reskin colors/fonts/radius.
+ */
+const REFERO_LIST_CACHE_KEY = 'refero_styles_v1';
+const REFERO_USED_KEY = 'refero_used_ids';
+const REFERO_CURRENT_KEY = 'refero_current';
+const DESIGN_TTL_MS = 24 * 60 * 60 * 1000;
+
+const FONT_PAIRINGS = [
+  { display: "'Alfa Slab One', ui-sans-serif, system-ui, sans-serif", body: "'Manrope', ui-sans-serif, system-ui, sans-serif" },
+  { display: "'Fraunces', ui-serif, Georgia, serif", body: "'Inter', ui-sans-serif, system-ui, sans-serif" },
+  { display: "'Space Grotesk', ui-sans-serif, system-ui, sans-serif", body: "'Space Grotesk', ui-sans-serif, system-ui, sans-serif" },
+  { display: "'Playfair Display', ui-serif, Georgia, serif", body: "'Work Sans', ui-sans-serif, system-ui, sans-serif" },
+  { display: "'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif", body: "'Manrope', ui-sans-serif, system-ui, sans-serif" },
+];
+
+const RADIUS_MOODS = [
+  { pill: '47px', card: '40px' },
+  { pill: '32px', card: '24px' },
+  { pill: '14px', card: '14px' },
+  { pill: '24px', card: '16px' },
+];
+
+function getDesign(forceNew) {
+  const props = PropertiesService.getScriptProperties();
+
+  if (!forceNew) {
+    const currentRaw = props.getProperty(REFERO_CURRENT_KEY);
+    if (currentRaw) {
+      const current = JSON.parse(currentRaw);
+      if (Date.now() - current.pickedAt < DESIGN_TTL_MS) return current.design;
+    }
+  }
+
+  const styles = getStylePool();
+  if (!styles.length) return { error: 'No styles available' };
+
+  const usedIds = JSON.parse(props.getProperty(REFERO_USED_KEY) || '[]');
+  let available = styles.filter(s => usedIds.indexOf(s.id) === -1);
+  if (!available.length) {
+    available = styles;
+    props.setProperty(REFERO_USED_KEY, '[]');
+  }
+  const pick = available[Math.floor(Math.random() * available.length)];
+
+  const newUsed = JSON.parse(props.getProperty(REFERO_USED_KEY) || '[]');
+  newUsed.push(pick.id);
+  props.setProperty(REFERO_USED_KEY, JSON.stringify(newUsed));
+
+  const design = buildDesign(pick);
+  props.setProperty(REFERO_CURRENT_KEY, JSON.stringify({ pickedAt: Date.now(), design }));
+  return design;
+}
+
+function getStylePool() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(REFERO_LIST_CACHE_KEY);
+  if (cached) return JSON.parse(cached);
+
+  const res = UrlFetchApp.fetch('https://styles.refero.design/api/styles?sort=popular&limit=60', { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) return [];
+  const data = JSON.parse(res.getContentText());
+  const styles = data.styles || [];
+  cache.put(REFERO_LIST_CACHE_KEY, JSON.stringify(styles), 21600); // 6h
+  return styles;
+}
+
+function buildDesign(style) {
+  const colors = (style.colors || []).map(c => c.hex).filter(Boolean);
+  const scheme = style.colorScheme === 'dark' ? 'dark' : 'light';
+
+  const withLum = colors.map(hex => ({ hex, lum: hexLuminance(hex) })).sort((a, b) => a.lum - b.lum);
+  const darkest = withLum.length ? withLum[0].hex : '#000000';
+  const lightest = withLum.length ? withLum[withLum.length - 1].hex : '#ffffff';
+  const bg = scheme === 'dark' ? darkest : lightest;
+  let ink = scheme === 'dark' ? lightest : darkest;
+  // Guard against low-contrast palettes (e.g. all-dark-gray sites) — force pure black/white if too weak.
+  if (contrastRatio(bg, ink) < 4.5) ink = scheme === 'dark' ? '#ffffff' : '#000000';
+  const snow = scheme === 'dark' ? shadeHex(bg, 18) : '#ffffff';
+
+  const remaining = colors.filter(c => c !== bg && c !== ink);
+  const accents = [];
+  for (let i = 0; i < 6; i++) {
+    accents.push(remaining.length ? remaining[i % remaining.length] : ink);
+  }
+
+  const idx = hashString(style.id);
+  const font = FONT_PAIRINGS[idx % FONT_PAIRINGS.length];
+  const radius = RADIUS_MOODS[Math.floor(idx / FONT_PAIRINGS.length) % RADIUS_MOODS.length];
+
+  return {
+    siteName: style.siteName || style.url,
+    sourceUrl: style.url,
+    refereoUrl: 'https://styles.refero.design/style/' + style.id,
+    northStar: style.northStar || '',
+    tokens: {
+      bg: bg,
+      ink: ink,
+      snow: snow,
+      accents: accents,
+      fontDisplay: font.display,
+      fontBody: font.body,
+      radiusPill: radius.pill,
+      radiusCard: radius.card,
+    },
+  };
+}
+
+function contrastRatio(hexA, hexB) {
+  const l1 = hexLuminance(hexA), l2 = hexLuminance(hexB);
+  const lighter = Math.max(l1, l2), darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function hexLuminance(hex) {
+  const c = hex.replace('#', '');
+  const r = parseInt(c.substring(0, 2), 16) / 255;
+  const g = parseInt(c.substring(2, 4), 16) / 255;
+  const b = parseInt(c.substring(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function shadeHex(hex, amt) {
+  const c = hex.replace('#', '');
+  const clamp = v => Math.max(0, Math.min(255, v));
+  const r = clamp(parseInt(c.substring(0, 2), 16) + amt);
+  const g = clamp(parseInt(c.substring(2, 4), 16) + amt);
+  const b = clamp(parseInt(c.substring(4, 6), 16) + amt);
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+function hashString(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+  return Math.abs(h);
 }

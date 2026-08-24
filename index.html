@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#f6e0db" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Manrope:wght@400;500;700;800&family=Fraunces:opsz,wght@9..144,400..900&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&family=Playfair+Display:wght@400;700;900&family=Work+Sans:wght@400;500;600;700&family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet" />
 <style>
   :root {
     --color-peach-paper: #f6e0db;
@@ -24,6 +24,13 @@
     --color-powder-blue: #84bfff;
     --color-lilac-tint: #e69dff;
     --color-lime-zest: #6ed311;
+
+    --accent-1: var(--color-ember-orange);
+    --accent-2: var(--color-lime-zest);
+    --accent-3: var(--color-mint-wash);
+    --accent-4: var(--color-magenta-pop);
+    --accent-5: var(--color-powder-blue);
+    --accent-6: var(--color-sunbeam-yellow);
 
     --font-alfa-slab-one: 'Alfa Slab One', ui-sans-serif, system-ui, sans-serif;
     --font-manrope: 'Manrope', ui-sans-serif, system-ui, sans-serif;
@@ -121,7 +128,7 @@
     top: 50%;
     transform: translateY(-52%);
     font-size: 15px;
-    color: var(--color-ember-orange);
+    color: var(--accent-1);
     pointer-events: none;
   }
 
@@ -145,7 +152,7 @@
   }
   #button:active { transform: scale(0.96); }
   #button.running {
-    background: var(--color-lime-zest);
+    background: var(--accent-2);
     animation: nudge 1.6s ease-in-out infinite;
   }
   #button:disabled { opacity: 0.6; }
@@ -164,7 +171,7 @@
   #status .card {
     display: none;
     width: 100%;
-    background: var(--color-mint-wash);
+    background: var(--accent-3);
     border: 2px solid var(--color-charcoal-ink);
     border-radius: var(--radius-card);
     padding: 16px 20px;
@@ -211,6 +218,30 @@
     text-align: center;
     z-index: 1;
   }
+  #credit { opacity: 0.75; }
+  #credit a { color: inherit; font-weight: 700; text-decoration: underline; }
+
+  #refreshDesign {
+    position: fixed;
+    top: max(20px, env(safe-area-inset-top));
+    right: 20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 2px solid var(--color-charcoal-ink);
+    background: var(--color-snow);
+    color: var(--color-charcoal-ink);
+    font-size: 17px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3;
+    transition: transform 0.4s ease;
+  }
+  #refreshDesign:active { transform: rotate(180deg) scale(0.94); }
+  #refreshDesign.spinning { animation: spin 0.6s linear; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -243,7 +274,9 @@
     </div>
   </main>
 
-  <footer>Logs straight to your Google Sheet</footer>
+  <footer id="credit">Logs straight to your Google Sheet · styled after <a id="creditLink" href="#" target="_blank" rel="noopener">…</a></footer>
+
+  <button id="refreshDesign" title="New look" aria-label="New look">↻</button>
 </div>
 
 <div id="toast"></div>
@@ -261,7 +294,56 @@
   const toast = document.getElementById('toast');
 
   const STORAGE_KEY = 'client-timer-session';
+  const DESIGN_KEY = 'client-timer-design';
+  const DESIGN_TTL = 24 * 60 * 60 * 1000;
+  const refreshBtn = document.getElementById('refreshDesign');
+  const creditLink = document.getElementById('creditLink');
   let elapsedTimer = null;
+
+  function applyDesign(design) {
+    if (!design || !design.tokens) return;
+    const t = design.tokens;
+    const root = document.documentElement.style;
+    root.setProperty('--color-peach-paper', t.bg);
+    root.setProperty('--color-charcoal-ink', t.ink);
+    root.setProperty('--color-snow', t.snow);
+    (t.accents || []).forEach((hex, i) => root.setProperty(`--accent-${i + 1}`, hex));
+    root.setProperty('--font-alfa-slab-one', t.fontDisplay);
+    root.setProperty('--font-manrope', t.fontBody);
+    root.setProperty('--radius-pill', t.radiusPill);
+    root.setProperty('--radius-card', t.radiusCard);
+
+    creditLink.textContent = design.siteName;
+    creditLink.href = design.sourceUrl || design.refereoUrl || '#';
+  }
+
+  async function loadDesign(force) {
+    if (!force) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(DESIGN_KEY) || 'null');
+        if (cached && Date.now() - cached.at < DESIGN_TTL) {
+          applyDesign(cached.design);
+          return;
+        }
+      } catch {}
+    }
+    try {
+      const res = await fetch(`${SCRIPT_URL}?action=design${force ? '&force=1' : ''}`);
+      const design = await res.json();
+      if (design && design.tokens) {
+        applyDesign(design);
+        localStorage.setItem(DESIGN_KEY, JSON.stringify({ at: Date.now(), design }));
+        if (force) showToast(`New look: ${design.siteName}`);
+      }
+    } catch (err) {
+      if (force) showToast('Could not fetch a new look');
+    }
+  }
+
+  refreshBtn.addEventListener('click', () => {
+    refreshBtn.classList.add('spinning');
+    loadDesign(true).finally(() => setTimeout(() => refreshBtn.classList.remove('spinning'), 600));
+  });
 
   function showToast(msg) {
     toast.textContent = msg;
@@ -372,6 +454,7 @@
   const existing = getSession();
   if (existing) renderRunning(existing);
   loadClients();
+  loadDesign(false);
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
