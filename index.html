@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Client Timer</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icon.svg" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#f6e0db" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --color-peach-paper: #f6e0db;
+    --color-charcoal-ink: #000000;
+    --color-snow: #ffffff;
+    --color-ember-orange: #ef724f;
+    --color-magenta-pop: #981082;
+    --color-sunbeam-yellow: #e7db4c;
+    --color-mint-wash: #ace2df;
+    --color-powder-blue: #84bfff;
+    --color-lilac-tint: #e69dff;
+    --color-lime-zest: #6ed311;
+
+    --font-alfa-slab-one: 'Alfa Slab One', ui-sans-serif, system-ui, sans-serif;
+    --font-manrope: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+
+    --radius-pill: 47px;
+    --radius-card: 40px;
+    --radius-small: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--color-peach-paper);
+    color: var(--color-charcoal-ink);
+    font-family: var(--font-manrope);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #app {
+    position: relative;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: max(28px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+    overflow: hidden;
+  }
+
+  /* --- decorative line-art doodles --- */
+  .doodle {
+    position: absolute;
+    stroke: var(--color-charcoal-ink);
+    fill: none;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.9;
+    pointer-events: none;
+  }
+  .doodle-clock   { top: 8%;  left: 6%;  width: 46px; transform: rotate(-12deg); }
+  .doodle-note    { top: 14%; right: 8%; width: 34px; transform: rotate(14deg); }
+  .doodle-headph  { bottom: 20%; left: 5%; width: 44px; transform: rotate(9deg); }
+  .doodle-spark   { bottom: 10%; right: 7%; width: 30px; transform: rotate(-8deg); }
+
+  header { width: 100%; max-width: 420px; text-align: center; z-index: 1; }
+  header h1 {
+    font-family: var(--font-alfa-slab-one);
+    font-weight: 400;
+    font-size: 46px;
+    line-height: 1.05;
+    margin: 0 0 10px;
+  }
+  header p {
+    margin: 0;
+    font-family: var(--font-manrope);
+    font-weight: 500;
+    font-size: 16px;
+    color: var(--color-charcoal-ink);
+  }
+
+  main {
+    width: 100%;
+    max-width: 380px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+    z-index: 1;
+  }
+
+  .select-wrap {
+    width: 100%;
+    position: relative;
+  }
+  select {
+    width: 100%;
+    padding: 16px 40px 16px 24px;
+    font-family: var(--font-manrope);
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--color-charcoal-ink);
+    border-radius: var(--radius-pill);
+    border: 2px solid var(--color-charcoal-ink);
+    background: var(--color-snow);
+    appearance: none;
+    text-align: center;
+    text-align-last: center;
+  }
+  select:disabled { opacity: 0.55; }
+  .select-wrap::after {
+    content: '▾';
+    position: absolute;
+    right: 22px;
+    top: 50%;
+    transform: translateY(-52%);
+    font-size: 15px;
+    color: var(--color-ember-orange);
+    pointer-events: none;
+  }
+
+  #button {
+    width: 230px;
+    height: 230px;
+    border-radius: 50%;
+    border: 3px solid var(--color-charcoal-ink);
+    background: var(--color-snow);
+    color: var(--color-charcoal-ink);
+    font-family: var(--font-alfa-slab-one);
+    font-weight: 400;
+    font-size: 28px;
+    letter-spacing: 0.01em;
+    transition: transform 0.15s ease, background 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+  }
+  #button:active { transform: scale(0.96); }
+  #button.running {
+    background: var(--color-lime-zest);
+    animation: nudge 1.6s ease-in-out infinite;
+  }
+  #button:disabled { opacity: 0.6; }
+  @keyframes nudge {
+    0%, 100% { transform: rotate(0deg) scale(1); }
+    50%      { transform: rotate(-1.5deg) scale(1.015); }
+  }
+
+  #status {
+    width: 100%;
+    min-height: 92px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #status .card {
+    display: none;
+    width: 100%;
+    background: var(--color-mint-wash);
+    border: 2px solid var(--color-charcoal-ink);
+    border-radius: var(--radius-card);
+    padding: 16px 20px;
+    text-align: center;
+    transform: rotate(-2deg);
+  }
+  #status.active .card { display: block; }
+  #status .client {
+    font-family: var(--font-manrope);
+    font-weight: 800;
+    font-size: 15px;
+  }
+  #status .elapsed {
+    font-family: var(--font-alfa-slab-one);
+    font-size: 28px;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #toast {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom) + 64px);
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--color-snow);
+    border: 2px solid var(--color-charcoal-ink);
+    color: var(--color-charcoal-ink);
+    padding: 10px 22px;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-manrope);
+    font-weight: 700;
+    font-size: 13px;
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+    z-index: 2;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  footer {
+    font-family: var(--font-manrope);
+    font-weight: 500;
+    font-size: 12px;
+    text-align: center;
+    z-index: 1;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <svg class="doodle doodle-clock" viewBox="0 0 48 48"><circle cx="24" cy="24" r="19"/><path d="M24 13v11l8 5"/><circle cx="24" cy="7" r="1.6" fill="#000"/></svg>
+  <svg class="doodle doodle-note" viewBox="0 0 34 34"><path d="M13 26V7l16-3v19"/><circle cx="10" cy="27" r="4"/><circle cx="26" cy="24" r="4"/></svg>
+  <svg class="doodle doodle-headph" viewBox="0 0 44 44"><path d="M6 26v-4a16 16 0 0132 0v4"/><rect x="3" y="24" width="9" height="13" rx="4"/><rect x="32" y="24" width="9" height="13" rx="4"/></svg>
+  <svg class="doodle doodle-spark" viewBox="0 0 30 30"><path d="M15 2v10M15 18v10M2 15h10M18 15h10M6 6l7 7M17 17l7 7M24 6l-7 7M13 17l-7 7"/></svg>
+
+  <header>
+    <h1>Client<br>Timer</h1>
+    <p id="subtitle">Pick a client, tap to start</p>
+  </header>
+
+  <main>
+    <div class="select-wrap">
+      <select id="clientSelect">
+        <option value="">Loading clients…</option>
+      </select>
+    </div>
+
+    <button id="button" disabled>Start</button>
+
+    <div id="status">
+      <div class="card">
+        <div class="client" id="statusClient"></div>
+        <div class="elapsed" id="statusElapsed"></div>
+      </div>
+    </div>
+  </main>
+
+  <footer>Logs straight to your Google Sheet</footer>
+</div>
+
+<div id="toast"></div>
+
+<script>
+  // Paste your Apps Script Web App deployment URL here.
+  const SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
+
+  const clientSelect = document.getElementById('clientSelect');
+  const button = document.getElementById('button');
+  const statusBox = document.getElementById('status');
+  const statusClient = document.getElementById('statusClient');
+  const statusElapsed = document.getElementById('statusElapsed');
+  const subtitle = document.getElementById('subtitle');
+  const toast = document.getElementById('toast');
+
+  const STORAGE_KEY = 'client-timer-session';
+  let elapsedTimer = null;
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  function getSession() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { return null; }
+  }
+  function setSession(session) {
+    if (session) localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    else localStorage.removeItem(STORAGE_KEY);
+  }
+
+  function formatElapsed(ms) {
+    const totalSec = Math.floor(ms / 1000);
+    const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSec % 60).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  }
+
+  function renderRunning(session) {
+    button.textContent = 'Stop';
+    button.classList.add('running');
+    clientSelect.disabled = true;
+    clientSelect.value = session.client;
+    statusClient.textContent = `Working on ${session.client}`;
+    statusBox.classList.add('active');
+    subtitle.textContent = 'Tap to stop';
+
+    clearInterval(elapsedTimer);
+    elapsedTimer = setInterval(() => {
+      statusElapsed.textContent = formatElapsed(Date.now() - new Date(session.startTime).getTime());
+    }, 1000);
+    statusElapsed.textContent = formatElapsed(Date.now() - new Date(session.startTime).getTime());
+  }
+
+  function renderIdle() {
+    button.textContent = 'Start';
+    button.classList.remove('running');
+    clientSelect.disabled = false;
+    statusClient.textContent = '';
+    statusElapsed.textContent = '';
+    statusBox.classList.remove('active');
+    subtitle.textContent = 'Pick a client, tap to start';
+    clearInterval(elapsedTimer);
+  }
+
+  async function loadClients() {
+    try {
+      const res = await fetch(`${SCRIPT_URL}?action=clients`);
+      const data = await res.json();
+      clientSelect.innerHTML = '';
+      if (!data.clients || !data.clients.length) {
+        clientSelect.innerHTML = '<option value="">No clients found</option>';
+        return;
+      }
+      data.clients.forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        clientSelect.appendChild(opt);
+      });
+      button.disabled = false;
+    } catch (err) {
+      clientSelect.innerHTML = '<option value="">Failed to load clients</option>';
+      showToast('Could not reach the sheet. Check SCRIPT_URL.');
+    }
+  }
+
+  async function postAction(payload) {
+    await fetch(SCRIPT_URL, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async function handleClick() {
+    const session = getSession();
+    button.disabled = true;
+    try {
+      if (session) {
+        const endTime = new Date().toISOString();
+        await postAction({ action: 'stop', client: session.client, startTime: session.startTime, endTime });
+        setSession(null);
+        renderIdle();
+        showToast(`Logged ${session.client}`);
+      } else {
+        const client = clientSelect.value;
+        if (!client) { showToast('Pick a client first'); return; }
+        const startTime = new Date().toISOString();
+        await postAction({ action: 'start', client, startTime });
+        const newSession = { client, startTime };
+        setSession(newSession);
+        renderRunning(newSession);
+      }
+    } catch (err) {
+      showToast('Network error — try again');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  button.addEventListener('click', handleClick);
+
+  const existing = getSession();
+  if (existing) renderRunning(existing);
+  loadClients();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+</script>
+</body>
+</html>
