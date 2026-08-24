@@ -189,6 +189,7 @@ function buildDesign(style) {
   const idx = hashString(style.id);
   const font = FONT_PAIRINGS[idx % FONT_PAIRINGS.length];
   const radius = RADIUS_MOODS[Math.floor(idx / FONT_PAIRINGS.length) % RADIUS_MOODS.length];
+  const mood = deriveMood(style.id, idx);
 
   return {
     siteName: style.siteName || style.url,
@@ -204,8 +205,51 @@ function buildDesign(style) {
       fontBody: font.body,
       radiusPill: radius.pill,
       radiusCard: radius.card,
+      shadow: mood.shadow,
+      uppercase: mood.uppercase,
+      doodleSet: mood.doodleSet,
+      bgMode: mood.bgMode,
     },
   };
+}
+
+/**
+ * Pull the full design-system writeup for a style (shadows/flat, imagery
+ * motifs, uppercase conventions) and translate it into layout-safe mood
+ * flags via keyword matching. No AI call — regex only, so it can only ever
+ * pick between pre-built, hand-checked CSS variants, never invent markup.
+ */
+function deriveMood(styleId, fallbackIdx) {
+  const fallback = {
+    shadow: fallbackIdx % 2 === 0 ? false : false,
+    uppercase: false,
+    doodleSet: ['storybook', 'geometric', 'dots'][fallbackIdx % 3],
+    bgMode: ['solid', 'glow', 'split'][Math.floor(fallbackIdx / 3) % 3],
+  };
+  try {
+    const res = UrlFetchApp.fetch('https://styles.refero.design/api/styles/' + styleId + '?includeSimilar=0', { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return fallback;
+    const data = JSON.parse(res.getContentText());
+    const ds = data.style && data.style.fullResult && data.style.fullResult.designSystem;
+    if (!ds) return fallback;
+    const text = [ds.elevationPhilosophy, ds.imagery, JSON.stringify(ds.components || []), JSON.stringify(ds.typography || [])]
+      .filter(Boolean).join(' ').toLowerCase();
+
+    const shadow = /shadow|elevat/.test(text) && !/no shadow|flat design|without shadow|no elevation|zero shadow/.test(text);
+    const uppercase = /uppercase/.test(text);
+
+    let doodleSet = 'storybook';
+    if (/triangle|geometric|angular|polygon|hexagon/.test(text)) doodleSet = 'geometric';
+    else if (/particle|dot grid|dotted|constellation/.test(text)) doodleSet = 'dots';
+
+    let bgMode = 'solid';
+    if (/gradient|glow|radial|aurora|blur/.test(text)) bgMode = 'glow';
+    else if (/diagonal|full-bleed band|vertical band|stripe|split screen/.test(text)) bgMode = 'split';
+
+    return { shadow, uppercase, doodleSet, bgMode };
+  } catch (err) {
+    return fallback;
+  }
 }
 
 function contrastRatio(hexA, hexB) {
