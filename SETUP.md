@@ -10,9 +10,16 @@
 2. Delete the placeholder code, paste in the contents of `Code.gs` from this folder.
 3. `Deploy > New deployment > Web app`.
    - Execute as: **Me**
-   - Who has access: **Anyone** (simplest — it's just your personal sheet URL; keep it private/unshared)
+   - Who has access: **Anyone** (the access code from step 6 keeps others out)
 4. Authorize when prompted (it's your own script/sheet).
 5. Copy the **Web app URL** it gives you.
+6. In the editor, choose `createAccessCode` in the function list, press **Run**, and copy the code from the execution log. The app asks for it once on each device.
+
+### Updating an existing installation
+1. Replace the contents of `Code.gs` in the Apps Script editor and save.
+2. Run `createAccessCode` and copy the code.
+3. `Deploy > Manage deployments`, edit the current deployment, choose **New version**, then **Deploy**. The URL stays the same.
+4. Archive any other active deployments: they still run the old code, which has no access code.
 
 ## 3. Front end
 1. Open `index.html`, find `const SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';` and paste your URL in.

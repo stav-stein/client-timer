@@ -234,6 +234,19 @@
     font-variant-numeric: tabular-nums;
   }
 
+  #codeForm { display: flex; flex-direction: column; gap: 10px; width: 100%; font-family: var(--font-manrope); font-weight: 700; }
+  #codeForm[hidden], .locked .select-wrap, .locked #button { display: none; }
+  #codeForm input, #codeForm button {
+    font: inherit;
+    font-size: 16px;
+    width: 100%;
+    padding: 14px 20px;
+    color: var(--color-charcoal-ink);
+    background: var(--color-snow);
+    border: 2px solid var(--color-charcoal-ink);
+    border-radius: var(--radius-pill);
+  }
+
   #toast {
     position: fixed;
     bottom: calc(env(safe-area-inset-bottom) + 64px);
@@ -319,6 +332,12 @@
 
     <button id="button" disabled>Start</button>
 
+    <form id="codeForm" hidden>
+      <label for="codeInput">Access code</label>
+      <input id="codeInput" type="password" autocomplete="current-password" required>
+      <button type="submit">Unlock</button>
+    </form>
+
     <div id="status">
       <div class="card">
         <div class="client" id="statusClient"></div>
@@ -347,11 +366,41 @@
   const toast = document.getElementById('toast');
 
   const STORAGE_KEY = 'client-timer-session';
+  const CODE_KEY = 'client-timer-code';
   const DESIGN_KEY = 'client-timer-design';
   const DESIGN_TTL = 24 * 60 * 60 * 1000;
   const refreshBtn = document.getElementById('refreshDesign');
   const creditLink = document.getElementById('creditLink');
+  const codeForm = document.getElementById('codeForm');
+  const codeInput = document.getElementById('codeInput');
   let elapsedTimer = null;
+
+  function setLocked(locked) {
+    codeForm.hidden = !locked;
+    document.querySelector('main').classList.toggle('locked', locked);
+  }
+
+  // Every request carries the access code in its body. Throws when the sheet refuses it.
+  async function callSheet(payload) {
+    const res = await fetch(SCRIPT_URL, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, code: localStorage.getItem(CODE_KEY) || '' }),
+    });
+    const data = await res.json();
+    if (data.error === 'bad_code') {
+      localStorage.removeItem(CODE_KEY);
+      setLocked(true);
+    }
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  codeForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    localStorage.setItem(CODE_KEY, codeInput.value.trim());
+    codeInput.value = '';
+    start();
+  });
 
   function hexToRgba(hex, alpha) {
     const c = (hex || '#000000').replace('#', '');
@@ -396,8 +445,7 @@
       } catch {}
     }
     try {
-      const res = await fetch(`${SCRIPT_URL}?action=design${force ? '&force=1' : ''}`);
-      const design = await res.json();
+      const design = await callSheet({ action: 'design', force: Boolean(force) });
       if (design && design.tokens) {
         applyDesign(design);
         localStorage.setItem(DESIGN_KEY, JSON.stringify({ at: Date.now(), design }));
@@ -464,8 +512,8 @@
 
   async function loadClients() {
     try {
-      const res = await fetch(`${SCRIPT_URL}?action=clients`);
-      const data = await res.json();
+      const data = await callSheet({ action: 'clients' });
+      setLocked(false);
       clientSelect.innerHTML = '';
       if (!data.clients || !data.clients.length) {
         clientSelect.innerHTML = '<option value="">No clients found</option>';
@@ -477,18 +525,17 @@
         opt.textContent = name;
         clientSelect.appendChild(opt);
       });
+      const running = getSession();
+      if (running) clientSelect.value = running.client;
       button.disabled = false;
     } catch (err) {
+      if (err.message === 'bad_code') {
+        showToast('Wrong access code');
+        return;
+      }
       clientSelect.innerHTML = '<option value="">Failed to load clients</option>';
       showToast('Could not reach the sheet. Check SCRIPT_URL.');
     }
-  }
-
-  async function postAction(payload) {
-    await fetch(SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
   }
 
   async function handleClick() {
@@ -497,7 +544,7 @@
     try {
       if (session) {
         const endTime = new Date().toISOString();
-        await postAction({ action: 'stop', client: session.client, startTime: session.startTime, endTime });
+        await callSheet({ action: 'stop', client: session.client, startTime: session.startTime, endTime });
         setSession(null);
         renderIdle();
         showToast(`Logged ${session.client}`);
@@ -505,13 +552,13 @@
         const client = clientSelect.value;
         if (!client) { showToast('Pick a client first'); return; }
         const startTime = new Date().toISOString();
-        await postAction({ action: 'start', client, startTime });
+        await callSheet({ action: 'start', client, startTime });
         const newSession = { client, startTime };
         setSession(newSession);
         renderRunning(newSession);
       }
     } catch (err) {
-      showToast('Network error — try again');
+      showToast(err.message === 'bad_code' ? 'Enter the access code' : 'Could not save — try again');
     } finally {
       button.disabled = false;
     }
@@ -521,8 +568,16 @@
 
   const existing = getSession();
   if (existing) renderRunning(existing);
-  loadClients();
-  loadDesign(false);
+
+  async function start() {
+    if (!localStorage.getItem(CODE_KEY)) {
+      setLocked(true);
+      return;
+    }
+    await loadClients();
+    loadDesign(false);
+  }
+  start();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
