@@ -8,40 +8,76 @@
  * 2. Extensions > Apps Script, paste this file in as Code.gs, save.
  * 3. Deploy > New deployment > Web app.
  *    - Execute as: Me
- *    - Who has access: Anyone (or "Anyone with Google account" if you want a login gate)
- * 4. Copy the deployment URL into index.html's SCRIPT_URL constant.
+ *    - Who has access: Anyone (the access code below is what keeps others out)
+ * 4. Run createAccessCode once and copy the code from the execution log.
+ * 5. Copy the deployment URL into index.html's SCRIPT_URL constant.
  */
 
 const CLIENTS_SHEET = 'Clients';
 const LOG_SHEET = 'TimeLog';
 const HEADERS = ['Client', 'Start Time', 'End Time', 'Duration (hrs)', 'Date'];
 
-function doGet(e) {
-  const action = e.parameter.action;
-  if (action === 'clients') {
-    return jsonResponse({ clients: getClients() });
-  }
-  if (action === 'design') {
-    return jsonResponse(getDesign(e.parameter.force === '1'));
-  }
-  return jsonResponse({ error: 'Unknown action' });
+const ACCESS_CODE_KEY = 'ACCESS_CODE';
+
+/**
+ * Run this once from the Apps Script editor, then copy the code from the execution log.
+ * The app asks for it the first time you open it on each device.
+ * Running it again makes a new code and locks out every device using the old one.
+ */
+function createAccessCode() {
+  const code = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+  PropertiesService.getScriptProperties().setProperty(ACCESS_CODE_KEY, code);
+  console.log('Access code: ' + code);
+}
+
+// With no code set up, nobody gets in.
+function isAllowed(code) {
+  const expected = PropertiesService.getScriptProperties().getProperty(ACCESS_CODE_KEY);
+  return Boolean(expected) && typeof code === 'string' && code === expected;
+}
+
+// Requests are POST only, so the code never appears in a URL.
+function doGet() {
+  return jsonResponse({ error: 'Not available' });
 }
 
 function doPost(e) {
-  const body = JSON.parse(e.postData.contents);
-  const action = body.action;
-
-  if (action === 'start') {
-    startEntry(body.client, body.startTime);
-    return jsonResponse({ ok: true });
+  let body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return jsonResponse({ error: 'Bad request' });
   }
+  if (!body || !isAllowed(body.code)) return jsonResponse({ error: 'bad_code' });
 
-  if (action === 'stop') {
-    stopEntry(body.client, body.startTime, body.endTime);
-    return jsonResponse({ ok: true });
+  switch (body.action) {
+    case 'clients':
+      return jsonResponse({ clients: getClients() });
+    case 'design':
+      return jsonResponse(getDesign(body.force === true));
+    case 'start':
+      if (!isKnownClient(body.client) || !isDate(body.startTime)) {
+        return jsonResponse({ error: 'Bad request' });
+      }
+      startEntry(body.client, body.startTime);
+      return jsonResponse({ ok: true });
+    case 'stop':
+      if (!isKnownClient(body.client) || !isDate(body.startTime) || !isDate(body.endTime)) {
+        return jsonResponse({ error: 'Bad request' });
+      }
+      stopEntry(body.client, body.startTime, body.endTime);
+      return jsonResponse({ ok: true });
+    default:
+      return jsonResponse({ error: 'Unknown action' });
   }
+}
 
-  return jsonResponse({ error: 'Unknown action' });
+function isKnownClient(client) {
+  return getClients().indexOf(client) !== -1;
+}
+
+function isDate(value) {
+  return typeof value === 'string' && !isNaN(new Date(value).getTime());
 }
 
 function getClients() {
